@@ -21,29 +21,14 @@ Everything here is simulation; nothing has flown.
 ```mermaid
 flowchart TB
     subgraph BC["BreadCrumb: mapping with GPS"]
-        S1["GPS, IMU, compass,<br/>motor current"] --> E1["Kalman filter:<br/>position, velocity, wind"]
-        T1["Downward ToF, IMU"] --> H1["Terrain height"]
-        E1 --> C["Drop a crumb<br/>every 10 cm"]
-        H1 --> C
+        direction LR
+        A["GPS, IMU, compass,<br/>ToF, motor current"] --> B["Estimate position,<br/>wind, terrain height"] --> C["Drop a crumb<br/>every 10 cm"]
     end
-
-    C --> M[("Crumb trail:<br/>position, terrain height, wind")]
-
     subgraph GD["GuideDog: return to home without GPS"]
-        S2["IMU, compass,<br/>motor current"] --> W["Competing wind models:<br/>velocity, wind"]
-        T2["Downward ToF, IMU"] --> H2["Terrain height"]
-        W -->|velocity| P["Particle filter:<br/>match terrain to crumbs"]
-        H2 --> P
-        P -->|position| R["Follow the crumbs back"]
-        R --> F["Search for the raised pad"]
-        F --> X["Cross the pad<br/>to pin down its centre"]
-        X --> L(["Land"])
+        direction LR
+        D["Same sensors,<br/>no GPS"] --> E["Dead reckoning<br/>with wind"] --> F["Match terrain<br/>to crumbs"] --> G["Follow crumbs<br/>back"] --> H["Find pad<br/>and land"]
     end
-
-    E1 ==>|"GPS lost: hand over last estimate"| W
-    M -->|wind| W
-    M -->|terrain height| P
-    M -->|route| R
+    BC ==>|"GPS lost: crumb trail + last estimate"| GD
 ```
 
 Both protocols steer around obstacles with the forward IR sensor while following the route, but the pad search does not.
