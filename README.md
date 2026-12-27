@@ -1,8 +1,53 @@
-# GuideDog: finding the way home after losing GPS
+# HawkRTH: finding the way home after losing GPS
 
-A simulated quadrotor flies away from home with GPS, dropping "breadcrumbs" (terrain height under it and the estimated wind).
-When GPS is lost it follows the crumbs back using an IMU, a downward ToF sensor, four IR obstacle sensors, motor current
-and a compass, then searches for a 5 cm raised home pad and lands on it. Everything here is simulation; nothing has flown.
+HawkRTH brings a simulated quadrotor home when GPS drops out. It uses two protocols, one after the other:
+
+- **BreadCrumb** maps the way out while GPS works.
+- **GuideDog** flies back along that map without GPS and lands on a 5 cm raised home pad.
+
+Everything here is simulation; nothing has flown.
+
+## The two protocols
+
+| | BreadCrumb | GuideDog |
+|---|---|---|
+| Job | Map the outbound route | Return to home (RTH) and land |
+| GPS | Required | Not used |
+| Runs | From take-off until GPS is lost | From GPS loss until touchdown |
+| Position comes from | GPS fused with the IMU | Dead reckoning, corrected by matching terrain height to the crumbs |
+| Produces | A crumb every 10 cm: position, terrain height, estimated wind | A landing at home |
+| States in the code | `ALIGN`, `TAKEOFF`, `OUTBOUND` | `BRAKE`, `RETURN`, `SEARCH`, `CROSS`, `LAND` |
+
+```mermaid
+flowchart TB
+    subgraph BC["BreadCrumb: mapping with GPS"]
+        S1["GPS, IMU, compass,<br/>motor current"] --> E1["Kalman filter:<br/>position, velocity, wind"]
+        T1["Downward ToF, IMU"] --> H1["Terrain height"]
+        E1 --> C["Drop a crumb<br/>every 10 cm"]
+        H1 --> C
+    end
+
+    C --> M[("Crumb trail:<br/>position, terrain height, wind")]
+
+    subgraph GD["GuideDog: return to home without GPS"]
+        S2["IMU, compass,<br/>motor current"] --> W["Competing wind models:<br/>velocity, wind"]
+        T2["Downward ToF, IMU"] --> H2["Terrain height"]
+        W -->|velocity| P["Particle filter:<br/>match terrain to crumbs"]
+        H2 --> P
+        P -->|position| R["Follow the crumbs back"]
+        R --> F["Search for the raised pad"]
+        F --> X["Cross the pad<br/>to pin down its centre"]
+        X --> L(["Land"])
+    end
+
+    E1 ==>|"GPS lost: hand over last estimate"| W
+    M -->|wind| W
+    M -->|terrain height| P
+    M -->|route| R
+```
+
+Both protocols steer around obstacles with the forward IR sensor while following the route, but the pad search does not.
+If GuideDog's position uncertainty passes 6 m (1 sigma), it gives up and lands early instead of flying on blind.
 
 The course runs through a small city: 33 buildings, a ring road, and trees, lamps, benches, cars, buses and people.
 
@@ -64,7 +109,7 @@ flight); fast-model runs are. `batch.py` skips flights already in `results/batch
 
 ## How it works
 
-- [scripts/navigator.py](scripts/navigator.py): Kalman filter, competing wind models, particle filter that matches terrain
+- [scripts/navigator.py](scripts/navigator.py): both protocols. Kalman filter, competing wind models, particle filter that matches terrain
   height against the crumbs, and the pad search. It never sees simulator truth.
 - [scripts/sensors.py](scripts/sensors.py): the only place truth is turned into noisy readings.
 - Rotor drag makes the accelerometer sense airspeed, which is what makes wind estimation possible without a wind sensor.

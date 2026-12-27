@@ -1,4 +1,4 @@
-"""GuideDog navigation: breadcrumb map while GPS works, then sensor-only return to the raised home pad.
+"""BreadCrumb maps the route while GPS works, then GuideDog returns to the raised home pad on sensors alone.
 
 Nothing here can see simulator truth. Inputs are the readings from sensors.py. Units are SI, frames are
 ENU relative to the take-off point, and the "map frame" is the frame in which the crumbs were laid.
