@@ -1,0 +1,257 @@
+diff --git a/ArduCopter/Copter.cpp b/ArduCopter/Copter.cpp
+index 3b8f390..92ba359 100644
+--- a/ArduCopter/Copter.cpp
++++ b/ArduCopter/Copter.cpp
+@@ -149,6 +149,9 @@ const AP_Scheduler::Task Copter::scheduler_tasks[] = {
+ #endif
+ 
+     SCHED_TASK(rc_loop,              250,    130,  3),
++#if MODE_GUIDEDOG_ENABLED
++    SCHED_TASK_CLASS(ModeGuideDog,         &copter.mode_guidedog,       update,   LOOP_RATE, 100,   4),
++#endif
+     SCHED_TASK(throttle_loop,         50,     75,  6),
+ #if AP_FENCE_ENABLED
+     SCHED_TASK(fence_check,           25,    100,  7),
+diff --git a/ArduCopter/Copter.h b/ArduCopter/Copter.h
+index 90bee85..82f87a6 100644
+--- a/ArduCopter/Copter.h
++++ b/ArduCopter/Copter.h
+@@ -212,6 +212,7 @@ public:
+     friend class ModeDrift;
+     friend class ModeFlip;
+     friend class ModeFlowHold;
++    friend class ModeGuideDog;
+     friend class ModeFollow;
+     friend class ModeGuided;
+     friend class ModeLand;
+@@ -1093,6 +1094,9 @@ private:
+ #if MODE_FLOWHOLD_ENABLED
+     ModeFlowHold mode_flowhold;
+ #endif
++#if MODE_GUIDEDOG_ENABLED
++    ModeGuideDog mode_guidedog;
++#endif
+ #if MODE_ZIGZAG_ENABLED
+     ModeZigZag mode_zigzag;
+ #endif
+diff --git a/ArduCopter/GCS_MAVLink_Copter.cpp b/ArduCopter/GCS_MAVLink_Copter.cpp
+index edf8b20..18bb09b 100644
+--- a/ArduCopter/GCS_MAVLink_Copter.cpp
++++ b/ArduCopter/GCS_MAVLink_Copter.cpp
+@@ -1446,6 +1446,9 @@ uint8_t GCS_MAVLINK_Copter::send_available_mode(uint8_t index) const
+ #endif
+ #if MODE_TURTLE_ENABLED
+         &copter.mode_turtle,
++#endif
++#if MODE_GUIDEDOG_ENABLED
++        (Mode*)copter.g2.mode_guidedog_ptr,
+ #endif
+     };
+ 
+diff --git a/ArduCopter/Parameters.cpp b/ArduCopter/Parameters.cpp
+index 61ce1fe..47f2312 100644
+--- a/ArduCopter/Parameters.cpp
++++ b/ArduCopter/Parameters.cpp
+@@ -1169,6 +1169,12 @@ const AP_Param::GroupInfo ParametersG2::var_info2[] = {
+     // @Increment: 0.1
+     AP_GROUPINFO("PILOT_TKO_ALT_M", 20, ParametersG2, pilot_takeoff_alt_m, PILOT_TKO_ALT_M_DEFAULT),
+ 
++#if MODE_GUIDEDOG_ENABLED
++    // @Group: HAWK_
++    // @Path: mode_guidedog.cpp
++    AP_SUBGROUPPTR(mode_guidedog_ptr, "HAWK_", 21, ParametersG2, ModeGuideDog),
++#endif
++
+     // ID 62 is reserved for the AP_SUBGROUPEXTENSION
+ 
+     AP_GROUPEND
+@@ -1203,6 +1209,9 @@ ParametersG2::ParametersG2(void) :
+ #if MODE_FLOWHOLD_ENABLED
+     ,mode_flowhold_ptr(&copter.mode_flowhold)
+ #endif
++#if MODE_GUIDEDOG_ENABLED
++    ,mode_guidedog_ptr(&copter.mode_guidedog)
++#endif
+ #if MODE_FOLLOW_ENABLED
+     ,follow()
+ #endif
+diff --git a/ArduCopter/Parameters.h b/ArduCopter/Parameters.h
+index 3e8a30d..38f290d 100644
+--- a/ArduCopter/Parameters.h
++++ b/ArduCopter/Parameters.h
+@@ -570,6 +570,11 @@ public:
+     void *mode_flowhold_ptr;
+ #endif
+ 
++#if MODE_GUIDEDOG_ENABLED
++    // we need a pointer to the mode for the G2 table
++    void *mode_guidedog_ptr;
++#endif
++
+ #if MODE_FOLLOW_ENABLED
+     // follow
+     AP_Follow follow;
+diff --git a/ArduCopter/config.h b/ArduCopter/config.h
+index 7018165..5034b29 100644
+--- a/ArduCopter/config.h
++++ b/ArduCopter/config.h
+@@ -238,6 +238,12 @@
+ # define MODE_TURTLE_ENABLED HAL_DSHOT_ENABLED && FRAME_CONFIG != HELI_FRAME
+ #endif
+ 
++//////////////////////////////////////////////////////////////////////////////
++// GuideDog - follow a recorded trail home without GPS
++#ifndef MODE_GUIDEDOG_ENABLED
++# define MODE_GUIDEDOG_ENABLED (AP_RANGEFINDER_ENABLED && HAL_PROGRAM_SIZE_LIMIT_KB > 1024)
++#endif
++
+ //////////////////////////////////////////////////////////////////////////////
+ // Flowhold - use optical flow to hover in place
+ #ifndef MODE_FLOWHOLD_ENABLED
+diff --git a/ArduCopter/events.cpp b/ArduCopter/events.cpp
+index 3fbfc3e..4355466 100644
+--- a/ArduCopter/events.cpp
++++ b/ArduCopter/events.cpp
+@@ -60,6 +60,13 @@ void Copter::failsafe_radio_on_event()
+         announce_failsafe("Radio", "Continuing Landing");
+         desired_action = FailsafeAction::LAND;
+ 
++#if MODE_GUIDEDOG_ENABLED
++    } else if (flightmode->mode_number() == Mode::Number::GUIDEDOG) {
++        // It is on its way home without GPS. RTL is not possible, and losing the link is expected out here
++        announce_failsafe("Radio", "Continuing GuideDog");
++        desired_action = FailsafeAction::NONE;
++
++#endif
+     } else if (flightmode->mode_number() == Mode::Number::AUTO && failsafe_option(FailsafeOption::RC_CONTINUE_IF_AUTO)) {
+         // Allow mission to continue when FS_OPTIONS is set to continue mission
+         announce_failsafe("Radio", "Continuing Auto");
+@@ -215,6 +222,13 @@ void Copter::failsafe_gcs_on_event(void)
+         announce_failsafe("GCS", "Continuing Landing");
+         desired_action = FailsafeAction::LAND;
+ 
++#if MODE_GUIDEDOG_ENABLED
++    } else if (flightmode->mode_number() == Mode::Number::GUIDEDOG) {
++        // It is on its way home without GPS. RTL is not possible, and losing the link is expected out here
++        announce_failsafe("GCS", "Continuing GuideDog");
++        desired_action = FailsafeAction::NONE;
++
++#endif
+     } else if (flightmode->mode_number() == Mode::Number::AUTO && failsafe_option(FailsafeOption::GCS_CONTINUE_IF_AUTO)) {
+         // Allow mission to continue when FS_OPTIONS is set to continue mission
+         announce_failsafe("GCS", "Continuing Auto Mode");
+diff --git a/ArduCopter/mode.cpp b/ArduCopter/mode.cpp
+index 394c28c..fbdd165 100644
+--- a/ArduCopter/mode.cpp
++++ b/ArduCopter/mode.cpp
+@@ -127,6 +127,11 @@ Mode *Copter::mode_from_mode_num(const Mode::Number mode)
+             return (Mode *)g2.mode_flowhold_ptr;
+ #endif
+ 
++#if MODE_GUIDEDOG_ENABLED
++        case Mode::Number::GUIDEDOG:
++            return (Mode *)g2.mode_guidedog_ptr;
++#endif
++
+ #if MODE_FOLLOW_ENABLED
+         case Mode::Number::FOLLOW:
+             return &mode_follow;
+@@ -208,7 +213,8 @@ bool Copter::gcs_mode_enabled(const Mode::Number mode_num)
+         (uint8_t)Mode::Number::SYSTEMID,
+         (uint8_t)Mode::Number::AUTOROTATE,
+         (uint8_t)Mode::Number::AUTO_RTL,
+-        (uint8_t)Mode::Number::TURTLE
++        (uint8_t)Mode::Number::TURTLE,
++        (uint8_t)Mode::Number::GUIDEDOG
+     };
+ 
+     return !block_GCS_mode_change((uint8_t)mode_num, mode_list, ARRAY_SIZE(mode_list));
+@@ -286,6 +292,9 @@ uint32_t Copter::get_available_mode_enabled_mask() const
+ #endif
+ #if MODE_TURTLE_ENABLED
+         &copter.mode_turtle,
++#endif
++#if MODE_GUIDEDOG_ENABLED
++        (Mode*)copter.g2.mode_guidedog_ptr,
+ #endif
+     };
+ 
+diff --git a/ArduCopter/mode.h b/ArduCopter/mode.h
+index e2dca5d..bf71aee 100644
+--- a/ArduCopter/mode.h
++++ b/ArduCopter/mode.h
+@@ -101,6 +101,7 @@ public:
+         AUTOROTATE =   26,  // Autonomous autorotation
+         AUTO_RTL =     27,  // Auto RTL, this is not a true mode, AUTO will report as this mode if entered to perform a DO_LAND_START Landing sequence
+         TURTLE =       28,  // Flip over after crash
++        GUIDEDOG =     29,  // follow a recorded trail home without GPS
+ 
+         // Mode number 30 reserved for "offboard" for external/lua control.
+ 
+@@ -2152,3 +2153,7 @@ private:
+ 
+ };
+ #endif
++
++#if MODE_GUIDEDOG_ENABLED
++#include "mode_guidedog.h"
++#endif
+diff --git a/libraries/SITL/SIM_JSON.cpp b/libraries/SITL/SIM_JSON.cpp
+index dfa9223..9b24fb2 100644
+--- a/libraries/SITL/SIM_JSON.cpp
++++ b/libraries/SITL/SIM_JSON.cpp
+@@ -496,6 +496,14 @@ void JSON::recv_fdm(const struct sitl_input &input)
+         battery_current = state.bat_amp; 
+     }
+ 
++    // motor speeds, passed on as ESC telemetry
++    for (uint8_t i=0; i<ARRAY_SIZE(state.motor_rpm); i++) {
++        if ((received_bitmask & (RPM_1 << i)) != 0) {
++            rpm[i] = state.motor_rpm[i];
++            motor_mask |= 1U << i;
++        }
++    }
++
+     double deltat;
+     if (state.timestamp_s < last_timestamp_s) {
+         // Physics time has gone backwards, don't reset AP
+diff --git a/libraries/SITL/SIM_JSON.h b/libraries/SITL/SIM_JSON.h
+index 48af85f..abe13cc 100644
+--- a/libraries/SITL/SIM_JSON.h
++++ b/libraries/SITL/SIM_JSON.h
+@@ -109,6 +109,7 @@ private:
+         float rc[12];
+         float bat_volt;
+         float bat_amp;
++        float motor_rpm[4];
+         struct {
+             float direction;
+             float speed;
+@@ -125,7 +126,7 @@ private:
+         void *ptr;
+         enum data_type type;
+         bool required;
+-    } keytable[36] {
++    } keytable[40] {
+         { "", "timestamp", &state.timestamp_s, DATA_DOUBLE, true },
+         { "", "latitude", &state.latitude, DATA_DOUBLE, false },
+         { "", "longitude", &state.longitude, DATA_DOUBLE, false },
+@@ -162,6 +163,10 @@ private:
+         { "rc", "rc_12", &state.rc[11], DATA_FLOAT, false },
+         { "battery", "voltage", &state.bat_volt, DATA_FLOAT, false },
+         { "battery", "current", &state.bat_amp, DATA_FLOAT, false },
++        { "rpm", "rpm_1", &state.motor_rpm[0], DATA_FLOAT, false },
++        { "rpm", "rpm_2", &state.motor_rpm[1], DATA_FLOAT, false },
++        { "rpm", "rpm_3", &state.motor_rpm[2], DATA_FLOAT, false },
++        { "rpm", "rpm_4", &state.motor_rpm[3], DATA_FLOAT, false },
+     };
+ 
+     // Enum coresponding to the ordering of keys in the keytable.
+@@ -202,6 +207,7 @@ private:
+         RC_12       = 0x0000000200000000ULL, // 1ULL << 33
+         BAT_VOLT    = 0x0000000400000000ULL, // 1ULL << 34
+         BAT_AMP     = 0x0000000800000000ULL, // 1ULL << 35
++        RPM_1       = 0x0000001000000000ULL, // 1ULL << 36
+     };
+     uint64_t last_received_bitmask;
+ 

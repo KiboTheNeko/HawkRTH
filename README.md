@@ -7,6 +7,8 @@ HawkRTH brings a simulated quadrotor home when GPS drops out. It uses two protoc
 
 Everything here is simulation; nothing has flown.
 
+**[Firmware for ArduCopter](firmware/README.md)**: both protocols as a C++ flight mode, tested with the real ArduCopter code in simulation.
+
 ## The two protocols
 
 | | BreadCrumb | GuideDog |

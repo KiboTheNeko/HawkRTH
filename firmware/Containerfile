@@ -1,0 +1,4 @@
+# Everything needed to build ArduPilot (simulator and STM32) and run the simulated flights.
+FROM docker.io/library/python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends g++ make git ccache && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir empy==3.3.4 pexpect future lxml dronecan intelhex pymavlink "numpy<3" "setuptools<81"
